@@ -1,0 +1,25 @@
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#087b75"
+backgroundColor = "#f3f7fa"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#14283d"
+font = "sans-serif"
+
+[theme.dark]
+primaryColor = "#68d7c5"
+backgroundColor = "#101b29"
+secondaryBackgroundColor = "#172638"
+textColor = "#edf5fa"
+
+[theme.light]
+primaryColor = "#087b75"
+backgroundColor = "#f3f7fa"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#14283d"
+
+[client]
+showErrorDetails = "none"
+toolbarMode = "minimal"
