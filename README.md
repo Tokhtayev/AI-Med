@@ -9,6 +9,20 @@ AI-Med is an English and Uzbek Streamlit lab for learning how health datasets, m
 | Obesity | Adult BMI calculator. The model requires both NHANES cycles below. | BMI category from example height and weight, or a separate model of the measured BMI category. |
 | Breast Cancer | Working Wisconsin Diagnostic Breast Cancer exploration, model lab and sample assessment. | Benign or malignant class for a sample from a breast mass. |
 
+## Screenshots
+
+### English dashboard in light mode
+
+![AI-Med desktop dashboard in English with four module cards and the breast cancer dataset overview](docs/screenshots/dashboard-light.png)
+
+### Uzbek model lab in dark mode
+
+![AI-Med model lab in Uzbek with model comparison, aggregate holdout metrics, and a confusion matrix](docs/screenshots/model-lab-dark-uzbek.png)
+
+### Mobile assessment
+
+![AI-Med mobile view showing the model output for a built-in breast cancer demonstration case](docs/screenshots/assessment-mobile.png)
+
 ## Run locally
 
 Use Python 3.12. From the repository root:
