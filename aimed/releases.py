@@ -40,6 +40,6 @@ def load_pipeline(key, artifact_sha256, root=ROOT):
     return joblib.load(artifact)
 
 
-def predict_class(pipeline, values, features):
+def predict_class(pipeline, values, features, threshold=0.5):
     row = pd.DataFrame([values], columns=features, dtype=float)
-    return int(pipeline.predict_proba(row)[0, 1] >= 0.5)
+    return int(pipeline.predict_proba(row)[0, 1] >= threshold)

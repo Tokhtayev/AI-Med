@@ -63,7 +63,7 @@ def overview(module, release, lang, t):
 
 def unavailable(module, t):
     command = {
-        "diabetes": "python -m scripts.train diabetes --source data/verified/diabetes_binary_health_indicators_BRFSS2015.csv --terms-reviewed",
+        "diabetes": "python -m scripts.train diabetes --source data/verified/cdc_diabetes.csv --terms-reviewed",
         "heart": "python -m scripts.train heart --source data/verified/processed.cleveland.data --terms-reviewed",
         "obesity": "python -m scripts.train obesity --source data/verified/nhanes --terms-reviewed",
         "breast": "python -m scripts.train breast",
@@ -133,26 +133,36 @@ def exploration(module, release, lang, t, palette):
 def model_lab(module, release, lang, t, palette):
     report = release["report"]
     st.subheader(t("Model comparison", "Modellarni taqqoslash"))
+    threshold = report.get("threshold", 0.5)
+    threshold_note = (
+        t(f"Training-fold predictions set the teaching threshold to {threshold:.3f} by maximizing F1.",
+          f"O‘quv bo‘laklaridagi bashoratlar F1 ni eng katta qiladigan {threshold:.3f} chegarani belgiladi.")
+        if "threshold" in report else
+        t("This release uses a fixed 0.50 threshold.", "Bu relizda 0,50 chegara ishlatilgan.")
+    )
     st.caption(t(
         "Five training folds compare models by ROC-AUC. Fold standard deviation describes variability between folds. "
-        "The selected model is refitted on the training set and evaluated on the reserved holdout using a fixed 0.50 threshold.",
+        "The selected model is refitted on the training set and evaluated on the reserved holdout. " + threshold_note,
         "Beshta o'quv bo'lagi modellarni ROC-AUC bo'yicha taqqoslaydi. Standart og'ish bo'laklar orasidagi farqni ko'rsatadi. "
-        "Tanlangan model o'quv to'plamida qayta moslanadi va ajratilgan sinov to'plamida 0,50 chegara bilan baholanadi.",
+        "Tanlangan model o'quv to'plamida qayta moslanadi va ajratilgan sinov to'plamida baholanadi. " + threshold_note,
     ))
     with st.expander(t("How the pipeline prevents leakage", "Quvur ma'lumot sizib chiqishini qanday oldini oladi")):
         st.write(t(
             "Each fold learns numeric medians, scaling and category encoding using its training rows. Missing categories "
             "get their own code. Identical predictor profiles are grouped for same-cohort splits when present. NHANES "
-            "holds out 2017–2018 and adds a count of reported active domains when all three activity answers are present.",
+            "separates whole survey strata when using one cycle and adds a count of reported active domains when all three answers are present.",
             "Har bir bo'lak sonli medianalar, masshtablash va toifa kodlarini o'zining o'quv satrlarida hisoblaydi. "
             "Yetishmagan toifaga alohida kod beriladi. Bitta kohortada bir xil xususiyatli satrlar bitta guruhga olinadi. "
-            "NHANES 2017–2018 davrini sinovga ajratadi va uchala faollik javobi bo'lsa, faol sohalar sonini hisoblaydi.",
+            "NHANES bitta davrda to'liq so'rov qatlamlarini ajratadi va uchala javob bo'lsa, faol sohalar sonini hisoblaydi.",
         ))
     model_column = t("Model", "Model")
     sd_column = t("ROC-AUC fold SD", "ROC-AUC standart og'ishi")
+    comparison_metrics = ["roc_auc", "accuracy", "f1"]
+    if "average_precision" in report["comparisons"][0]:
+        comparison_metrics.append("average_precision")
     comparison = [
         {model_column: MODEL_NAMES[row["model"]][lang],
-         **{METRICS[key][lang]: round(row[key], 3) for key in ("roc_auc", "accuracy", "f1")},
+         **{METRICS[key][lang]: round(row[key], 3) for key in comparison_metrics},
          sd_column: round(row["roc_auc_sd"], 3)}
         for row in report["comparisons"]
     ]
@@ -189,6 +199,11 @@ def model_lab(module, release, lang, t, palette):
             st.altair_chart(chart_theme(curve.properties(height=235), palette), width="stretch", theme=None)
     st.caption(t("These results describe this holdout. The scores have not been externally validated or calibrated.",
                  "Natijalar ushbu sinov to'plamiga taalluqli. Ballar tashqi ma'lumotda tekshirilmagan va kalibrlanmagan."))
+    if module.key in {"diabetes", "obesity"}:
+        st.caption(t("The holdout uses unweighted survey rows. Compare average precision with the positive-class share. "
+                     "A model score may have limited predictive value for an individual.",
+                     "Sinovda so'rov satrlari vaznsiz ishlatiladi. O'rtacha musbat aniqlikni musbat sinf ulushi bilan "
+                     "taqqoslang. Model bali shaxs uchun cheklangan bashorat qiymatiga ega bo'lishi mumkin."))
 
     st.subheader(t("Feature importance", "Xususiyatlar ahamiyati"))
     st.caption(t("Permutation importance measures the change in holdout ROC-AUC after shuffling a feature. "
@@ -247,7 +262,11 @@ def assessment(module, release, lang, t):
     st.caption(t("Use demonstration values only. The output is a dataset class from an uncalibrated model.",
                  "Faqat namuna qiymatlaridan foydalaning. Natija kalibrlanmagan model bergan to'plam sinfidir."))
     values = {}
-    if module.key in {"breast", "heart"}:
+    if module.key == "heart":
+        values = release["defaults"].copy()
+        st.caption(t("The form starts with training-set medians and most common categories. Edit these example values to explore the model.",
+                     "Shakl o'quv to'plamidagi medianalar va eng ko'p uchraydigan toifalardan boshlanadi. Modelni o'rganish uchun misol qiymatlarini o'zgartiring."))
+    if module.key == "breast":
         if not release["demos"]:
             st.info(t("There are no complete demonstration cases.", "To'liq namuna holatlari mavjud emas."))
             return
@@ -278,7 +297,7 @@ def assessment(module, release, lang, t):
                         feature.label[lang], list(choices),
                         index=list(choices).index(values.get(feature.key, next(iter(choices)))),
                         format_func=lambda code, names=choices: names[code][lang],
-                        key=f"{module.key}_{feature.key}_{case}" if module.key == "heart" else feature.key,
+                        key=f"{module.key}_{feature.key}",
                     )
                 elif module.key == "heart":
                     observed = [group["quantiles"] for group in release["exploration"][feature.key].values()
@@ -288,14 +307,14 @@ def assessment(module, release, lang, t):
                     maximum = max([example, *(row[-1] for row in observed)])
                     values[feature.key] = column.number_input(
                         feature.label[lang], minimum, maximum, example, step=0.1 if feature.key == "oldpeak" else 1.0,
-                        key=f"{module.key}_{feature.key}_{case}",
+                        key=f"{module.key}_{feature.key}",
                     )
                 else:
                     values[feature.key] = column.number_input(feature.label[lang], 20, 80, 45, key=feature.key)
         submitted = st.form_submit_button(t("Show model class", "Model sinfini ko'rsatish"), type="primary")
     if submitted:
         pipeline = cached_pipeline(module.key, release["artifact_sha256"])
-        result = predict_class(pipeline, values, release["features"])
+        result = predict_class(pipeline, values, release["features"], release["report"].get("threshold", 0.5))
         st.info(t("Estimated dataset class", "Model baholagan to'plam sinfi") + f" · {module.classes[result][lang]}")
         st.caption(DISCLAIMER[lang])
 
@@ -308,8 +327,9 @@ def run():
     def t(en, uz):
         return (en, uz)[lang]
 
-    theme = st.sidebar.radio(t("Appearance", "Ko'rinish"), ["light", "dark"], horizontal=True, key="appearance",
-                             format_func=lambda value: t("Light", "Yorug'") if value == "light" else t("Dark", "Qorong'i"))
+    theme_labels = {"light": "Light / Yorug'", "dark": "Dark / Qorong'i"}
+    theme = st.sidebar.radio("Appearance / Ko'rinish", list(theme_labels), horizontal=True, key="appearance",
+                             format_func=theme_labels.__getitem__)
     palette = PALETTES[theme]
     st.markdown(stylesheet(palette), unsafe_allow_html=True)
     st.sidebar.markdown('<div class="amed-brand"><b>✚</b> AI-MED</div>', unsafe_allow_html=True)

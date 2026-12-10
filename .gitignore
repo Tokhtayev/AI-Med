@@ -8,4 +8,16 @@ artifacts/*
 artifacts/breast/*
 !artifacts/breast/release.json
 !artifacts/breast/pipeline.joblib
+!artifacts/diabetes/
+!artifacts/heart/
+!artifacts/obesity/
+artifacts/diabetes/*
+artifacts/heart/*
+artifacts/obesity/*
+!artifacts/diabetes/release.json
+!artifacts/diabetes/pipeline.joblib
+!artifacts/heart/release.json
+!artifacts/heart/pipeline.joblib
+!artifacts/obesity/release.json
+!artifacts/obesity/pipeline.joblib
 models/

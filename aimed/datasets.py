@@ -62,7 +62,8 @@ def _breast():
 
 
 def _diabetes(path):
-    _check_source(path, "diabetes_binary_health_indicators_BRFSS2015.csv")
+    if path.name not in {"cdc_diabetes.csv", "diabetes_binary_health_indicators_BRFSS2015.csv"}:
+        raise ValueError("Expected official source file cdc_diabetes.csv or the full binary BRFSS CSV.")
     module = MODULES["diabetes"]
     fields = module.columns + ["Diabetes_binary"]
     frame = pd.read_csv(path, usecols=fields).rename(columns={"Diabetes_binary": "target"})
@@ -85,22 +86,36 @@ def _nhanes(directory):
     module = MODULES["obesity"]
     cycles = []
     sources = []
-    for suffix, year in (("I", "2015–2016"), ("J", "2017–2018")):
+    older = [directory / f"{stem}_I.XPT" for stem in ("DEMO", "BMX", "PAQ")]
+    if any(path.is_file() for path in older) and not all(path.is_file() for path in older):
+        raise ValueError("Supply all three 2015–2016 files or use the 2017–2018 cycle alone.")
+    cycle_specs = [("J", "2017–2018", 10, (9254, 8704, 5856))]
+    if all(path.is_file() for path in older):
+        cycle_specs.insert(0, ("I", "2015–2016", 9, None))
+    for suffix, year, code, expected_sizes in cycle_specs:
         def read(stem, columns):
             path = directory / f"{stem}_{suffix}.XPT"
             _check_source(path, path.name)
             sources.append(path)
             return pd.read_sas(path, format="xport").loc[:, ["SEQN", *columns]]
 
-        demo = read("DEMO", ["RIDAGEYR", "RIAGENDR", "RIDEXPRG", "SDMVSTRA", "SDMVPSU"])
+        demo = read("DEMO", ["RIDAGEYR", "RIAGENDR", "RIDEXPRG", "SDMVSTRA", "SDDSRVYR"])
         measures = read("BMX", ["BMXBMI"])
         activity = read("PAQ", ["PAQ605", "PAQ620", "PAQ650"])
+        sizes = (len(demo), len(measures), len(activity))
+        if not demo["SDDSRVYR"].eq(code).all() or (expected_sizes and sizes != expected_sizes):
+            raise ValueError(f"Unexpected NHANES cycle code or source row counts for {year}.")
+        if any(data["SEQN"].isna().any() or not data["SEQN"].isin(demo["SEQN"]).all()
+               for data in (demo, measures, activity)):
+            raise ValueError(f"Invalid NHANES participant linkage for {year}.")
         joined = demo.merge(measures, on="SEQN", validate="one_to_one").merge(
             activity, on="SEQN", how="left", validate="one_to_one"
         )
         valid = joined["RIDAGEYR"].ge(20) & joined["RIDEXPRG"].ne(1) & joined["BMXBMI"].gt(0)
         cohort = joined.loc[valid, module.columns].copy()
         for field in ("PAQ605", "PAQ620", "PAQ650"):
+            if not activity[field].dropna().isin([1, 2, 7, 9]).all():
+                raise ValueError(f"Unexpected NHANES activity code in {field}.")
             cohort[field] = joined.loc[valid, field].map({1: 1, 2: 0, 7: np.nan, 9: np.nan})
         cohort["target"] = joined.loc[valid, "BMXBMI"].ge(30).astype(int)
         cohort["cycle"] = year
@@ -117,16 +132,19 @@ def load_dataset(key, source: Path | None = None, terms_reviewed=False):
     module = MODULES[key]
     if key == "obesity":
         frame, files_used = _nhanes(source)
-        release = "CDC NHANES public-use 2015–2016 and 2017–2018, DEMO/BMX/PAQ"
+        years = ", ".join(frame["cycle"].unique())
+        release = f"CDC NHANES public-use {years}, DEMO/BMX/PAQ"
+        terms = "NCHS NHANES public-use data restrictions apply. No participant rows in the release."
     else:
         frame = _diabetes(source) if key == "diabetes" else _heart(source)
         files_used = [source]
         release = "UCI BRFSS 2015 binary, full distribution" if key == "diabetes" else "UCI processed Cleveland"
+        terms = "UCI lists CC BY 4.0. Attribution in docs/DATASETS.md."
     provenance = {
         "release": release,
         "publisher_url": module.source,
         "files": {path.name: sha256(path) for path in files_used},
-        "terms": "Publisher terms reviewed by the operator. See README dataset instructions.",
+        "terms": terms,
     }
     categorical = [feature.key for feature in module.features if feature.options]
     return Dataset(frame, module.columns, categorical, provenance)

@@ -7,7 +7,7 @@ from sklearn.linear_model import LogisticRegression
 from aimed.catalog import MODULES
 from aimed.dashboard import adult_bmi
 from aimed.datasets import Dataset, load_dataset, sha256
-from aimed.learning import build_pipeline, evaluate, partitions
+from aimed.learning import build_pipeline, evaluate, f1_threshold, partitions
 from aimed.releases import ROOT, load_pipeline, predict_class, read_release
 
 
@@ -51,6 +51,30 @@ def test_nhanes_cycle_split_and_target_measurement_exclusion():
     assert set(frame.cycle.iloc[train]) == {"2015–2016"}
     assert set(frame.cycle.iloc[test]) == {"2017–2018"}
     assert set(MODULES["obesity"].columns).isdisjoint({"BMXBMI", "BMXWT", "BMXHT", "target", "SEQN"})
+
+
+def test_single_nhanes_cycle_holds_out_whole_strata():
+    data = load_dataset("breast")
+    data.frame = data.frame.assign(cycle="2017–2018", stratum=np.arange(len(data.frame)) % 15)
+    train, holdout, training_groups, strategy = partitions(data)
+    assert strategy == "nhanes_strata"
+    assert set(training_groups).isdisjoint(data.frame.stratum.iloc[holdout])
+    assert len(train) + len(holdout) == len(data.frame)
+
+
+def test_f1_threshold_uses_best_observed_training_score():
+    assert f1_threshold([0, 0, 1, 1], [0.05, 0.15, 0.25, 0.4]) == 0.25
+
+
+@pytest.mark.parametrize("module", ["diabetes", "heart", "obesity"])
+def test_aggregate_releases_have_no_participant_rows(module):
+    release = read_release(module)
+    assert not release["demos"]
+    assert release["features"] == MODULES[module].columns
+    assert set(release["features"]).isdisjoint({"ID", "SEQN", "SDMVSTRA", "SDMVPSU"})
+    report = release["report"]
+    assert 0 < report["threshold"] < 1
+    assert sum(map(sum, report["confusion"])) == report["test_size"]
 
 
 @pytest.mark.parametrize("key,legacy", [

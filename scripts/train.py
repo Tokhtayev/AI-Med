@@ -36,15 +36,21 @@ def explore(dataset, indices):
 
 def build_release(key, source=None, terms_reviewed=False, root=ROOT):
     dataset = load_dataset(key, source, terms_reviewed)
-    pipeline, report, train, test = evaluate(dataset)
-    test_frame = dataset.frame.iloc[test]
-    # Use stable held-out examples for the small clinical datasets only.
+    pipeline, report, train, test = evaluate(dataset, tune_threshold=key != "breast")
+    # Preserve the existing breast examples. The other releases contain aggregates only.
     demos = []
-    if key in {"breast", "heart"}:
+    if key == "breast":
+        test_frame = dataset.frame.iloc[test]
         for _, rows in test_frame.groupby("target"):
             demos.extend(rows.sort_index().dropna(subset=dataset.features).head(2)[dataset.features].to_dict("records"))
         # Do not expose the reference outcome in the selector order or artifact.
         demos = sorted(demos, key=lambda values: tuple(values.values()))
+    defaults = {}
+    if key == "heart":
+        training = dataset.frame.iloc[train]
+        for column in dataset.features:
+            defaults[column] = float(training[column].mode().iloc[0] if column in dataset.categorical
+                                     else training[column].median())
     metadata, artifact = release_files(key, root)
     metadata.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=metadata.parent) as directory:
@@ -54,7 +60,7 @@ def build_release(key, source=None, terms_reviewed=False, root=ROOT):
         result = {
             "format": 1, "module": key, "scikit_learn": sklearn.__version__, "pandas": pd.__version__,
             "artifact_sha256": sha256(model_file), "data": dataset.provenance, "features": dataset.features,
-            "report": report, "exploration": explore(dataset, train), "demos": demos,
+            "report": report, "exploration": explore(dataset, train), "demos": demos, "defaults": defaults,
         }
         report_file = temp / metadata.name
         report_file.write_text(json.dumps(result, indent=2, allow_nan=False, sort_keys=True) + "\n", encoding="utf-8")

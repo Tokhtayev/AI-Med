@@ -12,7 +12,9 @@ from sklearn.metrics import (
     accuracy_score, average_precision_score, confusion_matrix, f1_score, precision_recall_curve,
     precision_score, recall_score, roc_auc_score, roc_curve,
 )
-from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, cross_validate, train_test_split
+from sklearn.model_selection import (
+    StratifiedGroupKFold, StratifiedKFold, cross_val_predict, cross_validate, train_test_split,
+)
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
@@ -52,13 +54,14 @@ def build_pipeline(estimator, features, categorical):
 def partitions(dataset):
     frame = dataset.frame
     target = frame["target"]
-    if "cycle" in frame:
+    if "cycle" in frame and frame["cycle"].nunique() > 1:
         train = np.flatnonzero(frame["cycle"].eq("2015–2016"))
         test = np.flatnonzero(frame["cycle"].eq("2017–2018"))
         groups = frame["stratum"]
         strategy = "nhanes"
     else:
-        groups = pd.util.hash_pandas_object(frame[dataset.features], index=False)
+        groups = (frame["stratum"] if "stratum" in frame
+                  else pd.util.hash_pandas_object(frame[dataset.features], index=False))
         if groups.is_unique:
             train, test = train_test_split(np.arange(len(frame)), test_size=0.2, random_state=SEED, stratify=target)
             strategy = "stratified"
@@ -66,7 +69,7 @@ def partitions(dataset):
         else:
             splitter = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=SEED)
             train, test = next(splitter.split(frame, target, groups))
-            strategy = "grouped"
+            strategy = "nhanes_strata" if "stratum" in frame else "grouped"
     if set(target.iloc[train]) != {0, 1} or set(target.iloc[test]) != {0, 1}:
         raise ValueError("Training and holdout must contain both target classes.")
     return train, test, None if groups is None else groups.iloc[train], strategy
@@ -94,7 +97,15 @@ def _curve(x, y):
     return [[float(x[index]), float(y[index])] for index in take]
 
 
-def evaluate(dataset):
+def f1_threshold(target, scores):
+    precision, recall, thresholds = precision_recall_curve(target, scores)
+    precision, recall = precision[:-1], recall[:-1]
+    f1 = np.divide(2 * precision * recall, precision + recall, out=np.zeros_like(precision),
+                   where=(precision + recall) > 0)
+    return float(thresholds[np.flatnonzero(f1 == f1.max())[-1]])
+
+
+def evaluate(dataset, tune_threshold=False):
     frame = dataset.frame
     train, test, groups, strategy = partitions(dataset)
     x, y = frame[dataset.features], frame["target"]
@@ -113,19 +124,24 @@ def evaluate(dataset):
         pipeline = build_pipeline(estimator, dataset.features, dataset.categorical)
         candidates[name] = pipeline
         scores = cross_validate(
-            pipeline, x_train, y_train, cv=folds, scoring=["roc_auc", "accuracy", "f1"],
+            pipeline, x_train, y_train, cv=folds, scoring=["roc_auc", "accuracy", "f1", "average_precision"],
             error_score="raise",
         )
         comparisons.append({
             "model": name,
-            **{metric: float(scores[f"test_{metric}"].mean()) for metric in ("roc_auc", "accuracy", "f1")},
+            **{metric: float(scores[f"test_{metric}"].mean())
+               for metric in ("roc_auc", "accuracy", "f1", "average_precision")},
             "roc_auc_sd": float(scores["test_roc_auc"].std(ddof=1)),
         })
     # A tie goes to the earlier catalog entry, which starts with the simpler model.
     winner = max((row for row in comparisons if row["model"] != "baseline"), key=lambda row: row["roc_auc"])["model"]
+    threshold = 0.5
+    if tune_threshold:
+        oof_scores = cross_val_predict(candidates[winner], x_train, y_train, cv=folds, method="predict_proba")[:, 1]
+        threshold = f1_threshold(y_train, oof_scores)
     selected = candidates[winner].fit(x_train, y_train)
     score = selected.predict_proba(x_test)[:, 1]
-    predicted = (score >= 0.5).astype(int)
+    predicted = (score >= threshold).astype(int)
     fpr, tpr, _ = roc_curve(y_test, score)
     pr_precision, pr_recall, _ = precision_recall_curve(y_test, score)
     importance = permutation_importance(
@@ -133,6 +149,7 @@ def evaluate(dataset):
     )
     report = {
         "winner": winner, "strategy": strategy, "seed": SEED, "train_size": len(train), "test_size": len(test),
+        "threshold": threshold,
         "train_positive": int(y_train.sum()), "test_positive": int(y_test.sum()),
         "comparisons": comparisons,
         "holdout": {
